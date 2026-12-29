@@ -5,7 +5,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from cryptography.fernet import Fernet
+from pydantic import Field, HttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -19,7 +20,10 @@ class Environment(StrEnum):
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="PRISM_", env_file=REPO_ROOT / ".env", extra="ignore"
+        env_prefix="PRISM_",
+        env_file=REPO_ROOT / ".env",
+        extra="ignore",
+        hide_input_in_errors=True,
     )
 
     # SecretStr because the URL contains the database password.
@@ -28,6 +32,32 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     cors_origins: list[str] = ["http://localhost:5173"]
     worker_poll_seconds: float = Field(default=2.0, gt=0)
+    public_url: HttpUrl = HttpUrl("http://localhost:5173")
+    encryption_key: SecretStr
+    # Empty until a GitHub App is set up. Only sign-in needs them.
+    github_client_id: str = ""
+    github_client_secret: SecretStr = SecretStr("")
+
+    @field_validator("encryption_key")
+    @classmethod
+    def _valid_key(cls, value: SecretStr) -> SecretStr:
+        try:
+            Fernet(value.get_secret_value())
+        except ValueError:
+            raise ValueError("must be a Fernet key; see .env.example") from None
+        return value
+
+    @property
+    def public_origin(self) -> str:
+        return str(self.public_url).rstrip("/")
+
+    @property
+    def secure_cookies(self) -> bool:
+        return self.public_url.scheme == "https"
+
+    @property
+    def github_configured(self) -> bool:
+        return bool(self.github_client_id and self.github_client_secret.get_secret_value())
 
 
 @lru_cache

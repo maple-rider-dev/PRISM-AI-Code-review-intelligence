@@ -11,3 +11,5 @@
 | 7 | `asyncpg` as the database driver | psycopg's async mode does not work with Windows' default event loop |
 | 8 | TypeScript 6 | `typescript-eslint` does not support TypeScript 7 yet |
 | 9 | Project folder is `D:\prism` | Spaces and parentheses in paths can break Windows scripts and Docker mounts |
+| 10 | Fetch repositories and pull requests live, without storing them | GitHub stays the authority on access, and no private data is kept before an analysis needs it. M3 adds the tables |
+| 11 | MIT licence | Chosen by the owner |

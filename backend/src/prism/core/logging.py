@@ -72,3 +72,5 @@ def configure_logging(level: str) -> None:
         logger.propagate = True
     # Replaced by our own request log, which omits query strings.
     logging.getLogger("uvicorn.access").disabled = True
+    # httpx logs every request URL at INFO.
+    logging.getLogger("httpx").setLevel(logging.WARNING)

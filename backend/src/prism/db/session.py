@@ -14,6 +14,7 @@ def create_engine(settings: Settings) -> AsyncEngine:
     return create_async_engine(
         settings.database_url.get_secret_value(),
         pool_pre_ping=True,
+        hide_parameters=True,  # keep stored values out of error logs
         connect_args={"timeout": 5},
     )
 

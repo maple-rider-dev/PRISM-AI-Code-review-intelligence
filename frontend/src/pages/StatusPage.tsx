@@ -1,6 +1,7 @@
 import { RefreshCw } from 'lucide-react'
 import { ApiError } from '../api/client'
 import { useReadiness } from '../api/health'
+import { AccountPanel } from '../components/AccountPanel'
 
 export function StatusPage() {
   const { isPending, isFetching, error, refetch } = useReadiness()
@@ -45,6 +46,8 @@ export function StatusPage() {
           </p>
         )}
       </section>
+
+      <AccountPanel />
     </div>
   )
 }

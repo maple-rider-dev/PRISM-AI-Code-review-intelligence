@@ -9,7 +9,8 @@ import asyncpg
 import pytest
 from alembic import command
 from alembic.config import Config
-from httpx import ASGITransport, AsyncClient
+from cryptography.fernet import Fernet
+from httpx import ASGITransport, AsyncClient, MockTransport
 from pydantic import SecretStr
 from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from prism.core.config import Environment, Settings, get_settings
 from prism.db.session import SessionFactory, create_engine, create_session_factory
 from prism.main import create_app
+from tests.fake_github import FakeGitHub
 
 TEST_DATABASE = "prism_test"
 BACKEND = Path(__file__).resolve().parents[1]
@@ -42,14 +44,20 @@ def settings() -> Settings:
     os.environ["PRISM_DATABASE_URL"] = test_url
     get_settings.cache_clear()
     command.upgrade(Config(BACKEND / "alembic.ini"), "head")
-    return Settings(database_url=SecretStr(test_url), environment=Environment.TEST)
+    return Settings(
+        database_url=SecretStr(test_url),
+        environment=Environment.TEST,
+        encryption_key=SecretStr(Fernet.generate_key().decode()),
+        github_client_id="client-id",
+        github_client_secret=SecretStr("client-secret"),
+    )
 
 
 @pytest.fixture
 async def engine(settings: Settings) -> AsyncIterator[AsyncEngine]:
     engine = create_engine(settings)
     async with engine.begin() as connection:
-        await connection.execute(text("TRUNCATE jobs"))
+        await connection.execute(text("TRUNCATE jobs, users CASCADE"))
     yield engine
     await engine.dispose()
 
@@ -60,8 +68,17 @@ def sessions(engine: AsyncEngine) -> SessionFactory:
 
 
 @pytest.fixture
-async def client(settings: Settings) -> AsyncIterator[AsyncClient]:
-    app = create_app(settings)
-    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+def github() -> FakeGitHub:
+    return FakeGitHub()
+
+
+@pytest.fixture
+async def client(
+    settings: Settings, engine: AsyncEngine, github: FakeGitHub
+) -> AsyncIterator[AsyncClient]:
+    app = create_app(settings, github_transport=MockTransport(github))
+    async with AsyncClient(
+        transport=ASGITransport(app), base_url="http://localhost:5173"
+    ) as client:
         yield client
     await app.state.engine.dispose()
