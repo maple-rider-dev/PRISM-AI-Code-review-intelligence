@@ -1,0 +1,26 @@
+import asyncio
+
+from alembic import context
+from sqlalchemy import Connection
+
+from prism.core.config import get_settings
+from prism.db.models import Base
+from prism.db.session import create_engine
+
+
+def run_migrations(connection: Connection) -> None:
+    context.configure(connection=connection, target_metadata=Base.metadata)
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+async def run_online() -> None:
+    engine = create_engine(get_settings())
+    async with engine.connect() as connection:
+        await connection.run_sync(run_migrations)
+    await engine.dispose()
+
+
+if context.is_offline_mode():
+    raise SystemExit("Offline migrations are not supported.")
+asyncio.run(run_online())
