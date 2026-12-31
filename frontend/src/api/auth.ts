@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, apiGet, apiPost } from './client'
+import { ApiError, apiDelete, apiGet, apiPost } from './client'
 
 export interface Me {
   login: string
@@ -29,6 +29,15 @@ export function useSignOut() {
   return useMutation({
     mutationFn: () => apiPost<undefined>('/auth/logout'),
     // Drop everything loaded for this user, not only their profile.
+    onSuccess: () => client.resetQueries(),
+  })
+}
+
+/** Deletes the account with all its analyses, and PRISM's access on GitHub. */
+export function useDeleteAccount() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiDelete<{ github_access_revoked: boolean }>('/auth/me'),
     onSuccess: () => client.resetQueries(),
   })
 }

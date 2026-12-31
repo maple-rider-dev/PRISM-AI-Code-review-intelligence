@@ -1,7 +1,12 @@
-import { useSearchParams } from 'react-router'
-import { useMe, useSignOut } from '../api/auth'
+import { useNavigate, useSearchParams } from 'react-router'
+import { useDeleteAccount, useMe, useSignOut } from '../api/auth'
+import { ConfirmDelete } from './ConfirmDelete'
 
 const SIGN_IN_ERRORS = new Map([
+  [
+    'access_not_revoked',
+    'Your account was deleted, but GitHub did not confirm that access was removed. Remove PRISM in your GitHub settings, under Applications.',
+  ],
   ['sign_in_cancelled', 'Sign-in was cancelled.'],
   ['sign_in_expired', 'The sign-in attempt expired. Try again.'],
   ['github_unavailable', 'GitHub is not responding. Try again shortly.'],
@@ -14,6 +19,8 @@ const SIGN_IN_ERRORS = new Map([
 export function AccountPanel() {
   const { data: me, isPending, error } = useMe()
   const signOut = useSignOut()
+  const deleteAccount = useDeleteAccount()
+  const navigate = useNavigate()
   const [params] = useSearchParams()
   const authError = params.get('auth_error')
   const problem = signOut.error?.message ?? error?.message
@@ -46,8 +53,8 @@ export function AccountPanel() {
         </>
       )}
       {me && (
-        <div className="mt-1.5 flex items-center justify-between gap-4 text-sm">
-          <p className="text-muted">
+        <div className="mt-1.5 flex flex-wrap items-center gap-3 text-sm">
+          <p className="mr-auto text-muted">
             Signed in as <span className="text-ink">{me.login}</span>
           </p>
           <button
@@ -58,6 +65,19 @@ export function AccountPanel() {
           >
             Sign out
           </button>
+          <ConfirmDelete
+            label="Delete account"
+            question="Delete your PRISM account, all analyses and PRISM's access on GitHub?"
+            pending={deleteAccount.isPending}
+            error={deleteAccount.error}
+            onConfirm={() =>
+              deleteAccount.mutate(undefined, {
+                // GitHub may be unreachable. PRISM's own data is deleted either way.
+                onSuccess: ({ github_access_revoked: revoked }) =>
+                  void navigate(revoked ? '/' : '/?auth_error=access_not_revoked'),
+              })
+            }
+          />
         </div>
       )}
     </section>

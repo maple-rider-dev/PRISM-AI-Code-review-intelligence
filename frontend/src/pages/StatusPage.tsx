@@ -1,7 +1,7 @@
 import { RefreshCw } from 'lucide-react'
 import { ApiError } from '../api/client'
 import { useReadiness } from '../api/health'
-import { AccountPanel } from '../components/AccountPanel'
+import { PageHeading } from '../components/ui'
 
 export function StatusPage() {
   const { isPending, isFetching, error, refetch } = useReadiness()
@@ -16,12 +16,9 @@ export function StatusPage() {
 
   return (
     <div className="max-w-xl">
-      <h1 className="text-2xl font-semibold tracking-tight">System status</h1>
-      <p className="mt-2 text-muted">
-        PRISM is in early development. Pull request review is not available yet.
-      </p>
+      <PageHeading title="System status" />
 
-      <section className="mt-8 rounded-lg border border-line bg-surface p-5">
+      <section className="rounded-lg border border-line bg-surface p-5">
         <div className="flex items-start justify-between gap-4">
           <div role="status">
             <p className="flex items-center gap-2.5 font-medium">
@@ -46,8 +43,6 @@ export function StatusPage() {
           </p>
         )}
       </section>
-
-      <AccountPanel />
     </div>
   )
 }

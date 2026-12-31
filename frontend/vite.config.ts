@@ -8,10 +8,11 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     // Same origin in development, so cookies work the way they will in production.
-    proxy: { '/api': 'http://127.0.0.1:8000' },
+    proxy: { '/api': process.env.PRISM_API_URL ?? 'http://127.0.0.1:8000' },
   },
   test: {
     environment: 'jsdom',
+    include: ['src/**/*.test.tsx'],
     setupFiles: './src/test/setup.ts',
     restoreMocks: true,
     unstubGlobals: true,

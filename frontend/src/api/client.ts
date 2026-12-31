@@ -48,3 +48,7 @@ export function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
 export function apiPost<T>(path: string): Promise<T> {
   return request<T>(path, { method: 'POST' })
 }
+
+export function apiDelete<T = undefined>(path: string): Promise<T> {
+  return request<T>(path, { method: 'DELETE' })
+}

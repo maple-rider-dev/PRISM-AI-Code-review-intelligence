@@ -1,48 +1,11 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createMemoryRouter, RouterProvider } from 'react-router'
-import { expect, it, vi } from 'vitest'
-import { routes } from './routes'
-
-function renderAt(path: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={client}>
-      <RouterProvider router={createMemoryRouter(routes, { initialEntries: [path] })} />
-    </QueryClientProvider>,
-  )
-}
-
-const unavailable = () =>
-  Response.json(
-    { error: { code: 'database_unavailable', message: 'No database.', request_id: 'req-1' } },
-    { status: 503 },
-  )
-
-const signedOut = () =>
-  Response.json(
-    { error: { code: 'not_signed_in', message: 'Sign in to continue.', request_id: null } },
-    { status: 401 },
-  )
-const ready = () => Response.json({ status: 'ok' })
-const me = () => Response.json({ login: 'octo', name: 'Octo', avatar_url: null })
-
-/** Answers each API path with its handler. Unlisted paths behave as signed out and ready. */
-function mockApi(handlers: Record<string, () => Response | Promise<Response>> = {}) {
-  const all = { '/api/health/ready': ready, '/api/auth/me': signedOut, ...handlers }
-  const fetchMock = vi.fn(async (path: string) => {
-    const handler = (all as Record<string, () => Response | Promise<Response>>)[path]
-    if (!handler) throw new Error(`Unexpected request: ${path}`)
-    return handler()
-  })
-  vi.stubGlobal('fetch', fetchMock)
-  return fetchMock
-}
+import { expect, it } from 'vitest'
+import { me, mockApi, ready, renderAt, signedOut, unavailable } from './test/api'
 
 it('shows a loading state, then a ready server', async () => {
   mockApi()
-  renderAt('/')
+  renderAt('/status')
   expect(screen.getByText('Checking the server')).toBeInTheDocument()
   expect(await screen.findByText('Server ready')).toBeInTheDocument()
 })
@@ -50,7 +13,7 @@ it('shows a loading state, then a ready server', async () => {
 it('shows the server error and recovers on retry', async () => {
   let up = false
   mockApi({ '/api/health/ready': () => (up ? ready() : unavailable()) })
-  renderAt('/')
+  renderAt('/status')
   expect(await screen.findByText('No database.')).toBeInTheDocument()
   expect(screen.getByText('Request ID: req-1')).toBeInTheDocument()
   up = true
@@ -63,7 +26,7 @@ it.each([
   ['a non-JSON reply', () => new Response('', { status: 502 }), /not responding/],
 ])('explains %s', async (_, respond, message) => {
   mockApi({ '/api/health/ready': respond })
-  renderAt('/')
+  renderAt('/status')
   expect(await screen.findByText(message)).toBeInTheDocument()
 })
 
@@ -87,6 +50,7 @@ it('shows the user and signs out', async () => {
   let signedIn = true
   const fetchMock = mockApi({
     '/api/auth/me': () => (signedIn ? me() : signedOut()),
+    '/api/installations': () => Response.json({ items: [], page: 1, has_next: false }),
     '/api/auth/logout': () => {
       signedIn = false
       return new Response(null, { status: 204 })
@@ -100,6 +64,37 @@ it('shows the user and signs out', async () => {
     '/api/auth/logout',
     expect.objectContaining({ method: 'POST' }),
   )
+})
+
+it.each([
+  [true, null],
+  [false, /did not confirm/],
+])('deletes the account after confirmation (revoked: %s)', async (revoked, message) => {
+  let exists = true
+  const fetchMock = mockApi({
+    '/api/auth/me': (method) => {
+      if (method === 'DELETE') {
+        exists = false
+        return Response.json({ github_access_revoked: revoked })
+      }
+      return exists ? me() : signedOut()
+    },
+    '/api/installations': () => Response.json({ items: [], page: 1, has_next: false }),
+  })
+  renderAt('/')
+  await userEvent.click(await screen.findByRole('button', { name: 'Delete account' }))
+  expect(fetchMock).not.toHaveBeenCalledWith(
+    '/api/auth/me',
+    expect.objectContaining({ method: 'DELETE' }),
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  expect(await screen.findByRole('link', { name: 'Sign in with GitHub' })).toBeInTheDocument()
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/auth/me',
+    expect.objectContaining({ method: 'DELETE' }),
+  )
+  if (message) expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  else expect(screen.queryByRole('alert')).toBeNull()
 })
 
 it('shows a not-found page for unknown addresses', () => {

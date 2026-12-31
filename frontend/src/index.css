@@ -12,6 +12,9 @@
   --color-accent: #7cc4ff;
   --color-ok: #5fcf96;
   --color-danger: #ff8080;
+  --color-warn: #f0b45a;
+  --color-added: #12261c;
+  --color-removed: #2b1618;
 }
 
 :root {
