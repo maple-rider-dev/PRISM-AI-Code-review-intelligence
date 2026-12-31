@@ -1,5 +1,31 @@
 name: prism
 
+# "docker compose up -d --wait" starts only the database, for development.
+# "docker compose --profile app up -d --build --wait" starts all of PRISM.
+
+x-backend: &backend
+  profiles: [app]
+  image: prism-backend
+  build: ./backend
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment: &backend-env
+    PRISM_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set in .env}:${POSTGRES_PASSWORD:?set in .env}@db:5432/${POSTGRES_DB:?set in .env}
+    PRISM_ENVIRONMENT: production
+    PRISM_LOG_LEVEL: ${PRISM_LOG_LEVEL:-INFO}
+    PRISM_PUBLIC_URL: ${PRISM_PUBLIC_URL:-http://localhost:5173}
+    PRISM_CORS_ORIGINS: "[]"
+    PRISM_ENCRYPTION_KEY: ${PRISM_ENCRYPTION_KEY:?set in .env}
+    PRISM_GITHUB_CLIENT_ID: ${PRISM_GITHUB_CLIENT_ID:-}
+    PRISM_GITHUB_CLIENT_SECRET: ${PRISM_GITHUB_CLIENT_SECRET:-}
+    PRISM_AI_PROVIDER: ${PRISM_AI_PROVIDER:-ollama}
+    PRISM_OLLAMA_URL: ${PRISM_DOCKER_OLLAMA_URL:-http://host.docker.internal:11434}
+    PRISM_OLLAMA_MODEL: ${PRISM_OLLAMA_MODEL:-qwen3.5:4b}
+    PRISM_OLLAMA_THINK: ${PRISM_OLLAMA_THINK:-true}
+
 services:
   db:
     image: postgres:17-alpine
@@ -18,6 +44,50 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  migrate:
+    <<: *backend
+    command: [alembic, upgrade, head]
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 5
+      start_period: 15s
+
+  worker:
+    <<: *backend
+    command: [python, -m, prism.jobs.worker]
+    restart: unless-stopped
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    profiles: [app]
+    image: prism-web
+    build: ./frontend
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      # Loopback only. To publish PRISM, put an HTTPS proxy in front of it. See docs/DEPLOYMENT.md.
+      - "127.0.0.1:${PRISM_WEB_PORT:-5173}:8080"
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
   db-data:

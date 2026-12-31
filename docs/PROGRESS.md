@@ -1,15 +1,51 @@
 # Progress
 
-**Current milestone:** M3 AI engine, started. M2 stays open until it is checked against the owner's
-own GitHub App.
+**Current state:** M3 to M6 are built and checked with a simulated GitHub. M2 stays open until PRISM
+is checked against the owner's own GitHub App, and M7 waits for that.
 
-**Blocker for M2:** the GitHub App's client ID and secret in `.env`, and a test repository with an
-open PR. Then sign in, open a private pull request and confirm token refresh.
+**Blocker:** the GitHub App's client ID and secret in `.env`, and a private test repository with an
+open pull request.
 
-**Next task:** the AI step: a provider for Ollama, a strict output schema, and dropping findings
-whose quoted code is not at the cited lines. `qwen3.5:4b` is already installed on the owner's PC.
+**Next task:** with those in place, sign in, analyse the private pull request, confirm token refresh
+after 8 hours, and delete the account. Then push, check that CI passes on GitHub, and launch.
 
-## 2026-12-31: M3 started
+## 2026-12-31: M3 to M6
+
+**Completed**
+
+- AI review with Ollama: strict output schema, and every quote checked against the file.
+- Semgrep with 11 of PRISM's own rules, for Python, JavaScript and TypeScript.
+- Web app: repositories, pull requests, three-panel workspace, filters, history, export, deleting an
+  analysis or the account.
+- Request limits, security tests, browser tests.
+- Docker deployment, CI workflow, deployment guide, and an evaluation of the model.
+
+**Verified**
+
+- Backend: 168 tests, Ruff and strict mypy pass. Frontend: 21 tests, ESLint, Prettier and the build
+  pass. Browser: 3 tests in Chrome pass, from sign-in to deletion and on a small screen.
+- The real model reviewed a simulated pull request in the browser, with correct lines.
+- Model quality on a small test set: see `EVALUATION.md`.
+- Docker: all services start and are healthy, no container runs as root, and Ruff, Semgrep and the
+  model work inside the worker container. Backup and restore work as documented.
+- No known vulnerabilities in the dependencies (`npm audit`, `uv audit`). No secrets in the git
+  history.
+
+**Not verified**
+
+- Sign-in, token refresh, private repositories and account deletion against the real GitHub.
+- The CI workflow on GitHub, because nothing is pushed yet.
+- HTTPS behind a proxy, and Docker on a Linux server.
+
+**Known limits**
+
+- The model misses bugs and gives false alarms (`EVALUATION.md`).
+- Semgrep fails on Windows if the temporary folder's path is very long. The analysis then says so.
+- On Windows, run the frontend commands from a path with an upper-case drive letter (`D:\`). Vitest
+  fails with a lower-case one.
+- A finding about a hardcoded password quotes the password (see `ARCHITECTURE.md`).
+
+## 2026-12-31: M3 started, static analysis
 
 **Completed**
 
@@ -51,12 +87,6 @@ App.
 
 **Not verified:** sign-in, token refresh and private repositories against the real GitHub; the page
 in a real browser.
-
-**Known gaps**
-
-- A finding about a hardcoded password quotes the password (see `ARCHITECTURE.md`).
-- No rate limiting on PRISM's own API yet (M5).
-- No CI yet (M6).
 
 ## 2026-12-29: M0 and M1
 

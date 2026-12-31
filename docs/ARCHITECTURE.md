@@ -1,7 +1,7 @@
 # Architecture
 
 One backend codebase runs as two processes, an API and a worker. PostgreSQL stores the data and is
-also the job queue. Parts marked *planned* do not exist yet.
+also the job queue.
 
 ```mermaid
 flowchart LR
@@ -10,21 +10,22 @@ flowchart LR
   Worker --> DB
   API --> GitHub[GitHub API]
   Worker --> GitHub
-  Worker -. planned .-> LLM[Ollama or API provider]
+  Worker --> LLM[Ollama]
 ```
 
 ## Backend modules
 
-| Module | Responsibility | Status |
-|---|---|---|
-| `core` | Settings, logging with redaction, error format | Built |
-| `db` | Engine, sessions, model registry | Built |
-| `jobs` | Queue and worker | Built |
-| `api` | Routes, middleware, sign-in and origin checks | Built |
-| `auth` | Users, sessions, encrypted GitHub tokens | Built |
-| `github` | Authorization, read-only API client, diff parser | Built |
-| `analysis` | Pipeline, Ruff, analyses and findings | Built for Python |
-| `ai`, `reports` | Model providers, output validation, export | Planned, M3 |
+| Module | Responsibility |
+|---|---|
+| `core` | Settings, logging with redaction, error format |
+| `db` | Engine, sessions, model registry |
+| `jobs` | Queue and worker |
+| `api` | Routes, middleware, sign-in and origin checks |
+| `auth` | Users, sessions, encrypted GitHub tokens |
+| `github` | Authorization, read-only API client, diff parser |
+| `analysis` | Pipeline, Ruff, Semgrep, analyses and findings |
+| `ai` | Model provider, prompt, checks on the model's claims |
+| `reports` | Markdown export |
 
 ## Sign-in and GitHub access
 
@@ -60,29 +61,38 @@ flowchart LR
 
 ## Analysis pipeline
 
-Built, for Python files:
-
 1. `POST /api/repositories/{owner}/{repo}/pulls/{number}/analyses` queues a job for the newest
    commit. A user can have one unfinished analysis per pull request.
 2. The worker reads the diff and the changed files with that user's token. If the pull request gets
    a new commit first, the analysis fails with `pull_request_changed`.
 3. A file is checked only if its content matches the diff line by line.
-4. Ruff reads each file through stdin, so repository files are never written to disk. It ignores
-   configuration files and `noqa` comments, and does not receive PRISM's environment variables.
-5. Findings that touch an added line are stored with the code they quote. Severity is PRISM's own
-   rating of each rule, because Ruff has none.
-6. Everything not analysed is listed in `skipped` with a reason.
+4. **Ruff** checks Python. It reads each file through stdin, so repository files are never written
+   to disk. It ignores configuration files and `noqa` comments, and does not receive PRISM's
+   environment variables. Severity is PRISM's own rating of each rule, because Ruff has none.
+5. **Semgrep** checks Python, JavaScript and TypeScript with PRISM's own rules in
+   `analysis/semgrep_rules.yml`. It needs files on disk, so they get neutral names in a temporary
+   folder that is deleted right after the run. It sends no telemetry and ignores `nosemgrep`.
+6. **The model** gets the added lines of Python, JavaScript and TypeScript files with 20 lines around
+   them. It has no tools, and the code sits between random markers as data.
+7. The model's answer must follow a strict schema. Each claim must quote the code at the lines it
+   cites and touch an added line, or it is dropped. PRISM stores the file's own text as evidence,
+   not the model's copy.
+8. An AI finding is also dropped if another finding of the same category covers the same lines.
+9. Everything not fully analysed is listed in `skipped` with a reason. If the model is off or fails,
+   the other findings are kept.
 
-Limits: 300 files per pull request, 500 KB per file, 100 findings per file, 10 lines per snippet.
-A problem that a change causes on a line it did not touch is not reported.
+A pull request can contain text that tries to steer the model. The worst result is a wrong or
+missing AI hypothesis about real code: the model cannot act, and Ruff and Semgrep do not listen to
+it.
 
-Planned:
+Limits: 300 files per pull request, 500 KB per file, 100 findings per file and tool, 10 lines per quote,
+and 40 requests to the model per analysis. A problem that a change causes on a line it did not touch
+is not reported.
 
-- Semgrep with PRISM's own rules, and JavaScript/TypeScript.
-- A model that gets the changed code and nearby context as untrusted data, and no tools. Its output
-  is checked against a strict schema, and findings whose quoted code is not at the cited lines are
-  dropped.
-- The report, with static-analysis results and AI hypotheses labelled separately.
+## Request limits
+
+Each address can send 300 requests per minute, and 20 to sign-in. A user can start 30 analyses per
+hour. Answers from the API are never cached.
 
 ## Data retention
 
