@@ -23,7 +23,8 @@ flowchart LR
 | `api` | Routes, middleware, sign-in and origin checks | Built |
 | `auth` | Users, sessions, encrypted GitHub tokens | Built |
 | `github` | Authorization, read-only API client, diff parser | Built |
-| `analysis`, `ai`, `reports` | Pipeline, providers, validation, export | Planned, M3 |
+| `analysis` | Tables for analyses and findings | Tables built; pipeline planned, M3 |
+| `ai`, `reports` | Providers, validation, export | Planned, M3 |
 
 ## Sign-in and GitHub access
 
@@ -48,8 +49,13 @@ flowchart LR
 - A worker claims the oldest queued job with `FOR UPDATE SKIP LOCKED`, so workers never share a job.
 - A partial unique index allows one unfinished job per `dedupe_key`.
 - Failed jobs store only the exception type, because messages may contain private code.
-- **Known gap:** if a worker dies during a job, the job stays `running`. Recovery is due in M3,
-  before the first real job kind exists.
+- The logs of a failed job hold the exception type and stack, never its message.
+- A running job sends a heartbeat every 15 seconds. After 60 seconds without one, any worker puts it
+  back in the queue. A job that loses its worker 3 times fails with `WorkerLost`.
+- Each claim has an attempt number. A worker that lost its claim is stopped and cannot change the
+  job's result.
+- A handler can therefore run more than once. Repeating it must be safe, and it must not block the
+  event loop, because that stops the heartbeats.
 
 ## Analysis pipeline (planned, M3)
 
@@ -63,7 +69,13 @@ flowchart LR
 ## Data retention
 
 Stored now: the user's GitHub profile, encrypted tokens and sessions. `DELETE /api/auth/me` removes
-them and revokes PRISM's access on GitHub. Repositories, pull requests and diffs are not stored.
+them and revokes PRISM's access on GitHub. Pull requests and diffs are not stored.
 
-PRISM will store findings and short evidence snippets, not full source files. Deletion rules will be
-defined with the analysis tables in M3.
+The tables for analyses exist, but nothing writes to them yet. Their rules:
+
+- An analysis stores the repository name, pull request number and title, commit IDs, findings and
+  what was skipped. It never stores full source files.
+- A finding's evidence is at most 2,000 characters, enforced by the database.
+- An analysis belongs to the user who started it. Deleting the account deletes its analyses and
+  findings.
+- Job rows are kept after deletion, so a job's payload and `dedupe_key` may hold only IDs.

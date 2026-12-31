@@ -1,12 +1,28 @@
 # Progress
 
-**Current milestone:** M2 GitHub. The code is complete; the check against the owner's own GitHub App
-is outstanding.
+**Current milestone:** M3 AI engine, started. M2 stays open until it is checked against the owner's
+own GitHub App.
 
-**Blocker:** the GitHub App's client ID and secret in `.env`, and a test repository with an open PR.
+**Blocker for M2:** the GitHub App's client ID and secret in `.env`, and a test repository with an
+open PR. Then sign in, open a private pull request and confirm token refresh.
 
-**Next task:** sign in with the real app, open a pull request from a private test repository, and
-confirm token refresh. Then start M3 with the analysis tables and stuck-job recovery.
+**Next task:** the analysis pipeline: fetch the changed files, run Ruff on them, and store findings.
+It needs the owner's approval to make Ruff a runtime dependency.
+
+## 2026-12-31: M3 started
+
+**Completed**
+
+- Recovery of jobs whose worker died, with heartbeats and at most 3 attempts.
+- Tables for analyses and findings, and their deletion rules. Nothing writes to them yet.
+- Failed jobs no longer log the exception message, which could contain private code.
+
+**Verified**
+
+- Backend: 81 tests, Ruff and strict mypy pass. The migration runs both ways and matches the models.
+- Frontend: 8 tests, ESLint, Prettier and the production build pass.
+- A worker process was killed during a job; a second worker took the job over and finished it.
+- The API and worker start against the migrated development database.
 
 ## 2026-12-29: M2
 
@@ -30,7 +46,6 @@ in a real browser.
 **Known gaps**
 
 - No rate limiting on PRISM's own API yet (M5).
-- A job whose worker dies stays `running` (M3).
 - No CI yet (M6).
 
 ## 2026-12-29: M0 and M1

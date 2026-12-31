@@ -3,6 +3,8 @@
 import asyncio
 import contextlib
 import logging
+import traceback
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
@@ -15,21 +17,71 @@ from prism.jobs import queue
 
 logger = logging.getLogger(__name__)
 
+# A handler may run again after a crash, so repeating it must be safe. It must not block the event
+# loop: a blocked loop sends no heartbeats, and another worker would then take the job.
 JobHandler = Callable[[dict[str, Any]], Awaitable[None]]
+
+# Several heartbeats fit in one lease, so a brief database outage does not lose the job.
+HEARTBEAT_SECONDS = queue.LEASE.total_seconds() / 4
 
 # Job kinds and the functions that run them. The analysis pipeline registers here in M3.
 HANDLERS: dict[str, JobHandler] = {}
 
 
-async def run_once(sessions: SessionFactory, handlers: Mapping[str, JobHandler]) -> bool:
+class ClaimLostError(Exception):
+    """Another worker may have taken over the job, so this one must stop."""
+
+
+async def _send_heartbeats(
+    sessions: SessionFactory, job_id: uuid.UUID, attempt: int, seconds: float
+) -> None:
+    """Keep the claim alive. Returns only when it has been lost."""
+    while True:
+        await asyncio.sleep(seconds)
+        try:
+            async with sessions.begin() as session:
+                if not await queue.heartbeat(session, job_id, attempt):
+                    return
+        except (SQLAlchemyError, OSError):
+            logger.warning("heartbeat failed, will retry", extra={"job_id": str(job_id)})
+
+
+async def _run_while_claimed(work: Awaitable[None], heartbeats: Awaitable[None]) -> None:
+    """Wait for the work, but cancel it with ClaimLostError if the heartbeats end first."""
+    working, beating = asyncio.ensure_future(work), asyncio.ensure_future(heartbeats)
+    try:
+        await asyncio.wait({working, beating}, return_when=asyncio.FIRST_COMPLETED)
+        if not working.done():
+            beating.result()
+            raise ClaimLostError
+        working.result()
+    finally:
+        working.cancel()
+        beating.cancel()
+        await asyncio.gather(working, beating, return_exceptions=True)
+
+
+async def recover_lost_jobs(sessions: SessionFactory) -> None:
+    async with sessions.begin() as session:
+        recovered = await queue.recover_lost(session)
+    for job_id, status in recovered:
+        logger.warning("job lost its worker", extra={"job_id": str(job_id), "status": status})
+
+
+async def run_once(
+    sessions: SessionFactory,
+    handlers: Mapping[str, JobHandler],
+    heartbeat_seconds: float = HEARTBEAT_SECONDS,
+) -> bool:
     """Run one job if any is queued. Returns whether a job was found."""
+    await recover_lost_jobs(sessions)
     async with sessions.begin() as session:
         job = await queue.claim_next(session)
         if job is None:
             return False
-        job_id, kind, payload = job.id, job.kind, job.payload
+        job_id, kind, payload, attempt = job.id, job.kind, job.payload, job.attempts
 
-    context = {"job_id": str(job_id), "kind": kind}
+    context = {"job_id": str(job_id), "kind": kind, "attempt": attempt}
     logger.info("job started", extra=context)
     error: str | None = None
     handler = handlers.get(kind)
@@ -38,15 +90,23 @@ async def run_once(sessions: SessionFactory, handlers: Mapping[str, JobHandler])
         logger.error("job has no handler", extra=context)
     else:
         try:
-            await handler(payload)
+            await _run_while_claimed(
+                handler(payload), _send_heartbeats(sessions, job_id, attempt, heartbeat_seconds)
+            )
+        except ClaimLostError:
+            logger.warning("job stopped, claim lost", extra=context)
+            return True
         except Exception as exc:
-            # Store only the type: messages may contain private repository content.
+            # Keep only the type: messages may contain private repository content.
             error = type(exc).__name__
-            logger.exception("job failed", extra=context)
+            stack = "".join(traceback.format_tb(exc.__traceback__))
+            logger.error("job failed", extra=context | {"error": error, "stack": stack})
 
     async with sessions.begin() as session:
-        await queue.finish(session, job_id, error=error)
-    if error is None:
+        recorded = await queue.finish(session, job_id, attempt, error=error)
+    if not recorded:
+        logger.warning("job result discarded, claim lost", extra=context)
+    elif error is None:
         logger.info("job succeeded", extra=context)
     return True
 
