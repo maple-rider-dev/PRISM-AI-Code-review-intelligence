@@ -7,7 +7,7 @@ is checked against the owner's own GitHub App, and M7 waits for that.
 open pull request.
 
 **Next task:** with those in place, sign in, analyse the private pull request, confirm token refresh
-after 8 hours, and delete the account. Then push, check that CI passes on GitHub, and launch.
+after 8 hours, and delete the account. Then launch.
 
 ## 2026-12-31: M3 to M6
 
@@ -29,14 +29,15 @@ after 8 hours, and delete the account. Then push, check that CI passes on GitHub
 - Docker: all services start and are healthy, no container runs as root, and Ruff, Semgrep and the
   model work inside the worker container. Backup and restore work as documented.
 - A clean clone starts by following the README. The API and worker restart after a crash.
-- The backend checks also pass in a Linux container, as they will run in CI.
+- The backend checks also pass in a Linux container.
+- The code is on GitHub, and all four CI jobs (backend, frontend, browser, images) passed on the
+  first push.
 - No known vulnerabilities in the dependencies (`npm audit`, `uv audit`). No secrets in the git
   history.
 
 **Not verified**
 
 - Sign-in, token refresh, private repositories and account deletion against the real GitHub.
-- The CI workflow on GitHub, because nothing is pushed yet.
 - HTTPS behind a proxy, and Docker on a Linux server.
 
 **Known limits**
