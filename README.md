@@ -2,8 +2,9 @@
 
 AI code review intelligence for GitHub pull requests.
 
-> **Status: early development.** The API can sign users in with GitHub and read repositories, pull
-> requests and diffs. The web app has sign-in only, and pull request review is not built yet. See [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Status: early development.** The API can sign users in with GitHub, read repositories,
+> pull requests and diffs, and check the Python files in a pull request with Ruff. The web app has
+> sign-in only, and AI review is not built yet. See [docs/PROGRESS.md](docs/PROGRESS.md).
 
 PRISM will read a pull request, run static analysis and a language model over the change, and
 report possible bugs and security risks with the evidence, the exact lines and a suggested fix.

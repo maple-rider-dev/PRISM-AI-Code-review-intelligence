@@ -6,23 +6,32 @@ own GitHub App.
 **Blocker for M2:** the GitHub App's client ID and secret in `.env`, and a test repository with an
 open PR. Then sign in, open a private pull request and confirm token refresh.
 
-**Next task:** the analysis pipeline: fetch the changed files, run Ruff on them, and store findings.
-It needs the owner's approval to make Ruff a runtime dependency.
+**Next task:** the AI step: a provider for Ollama, a strict output schema, and dropping findings
+whose quoted code is not at the cited lines. `qwen3.5:4b` is already installed on the owner's PC.
 
 ## 2026-12-31: M3 started
 
 **Completed**
 
 - Recovery of jobs whose worker died, with heartbeats and at most 3 attempts.
-- Tables for analyses and findings, and their deletion rules. Nothing writes to them yet.
+- Tables for analyses and findings, and their deletion rules.
+- Analysis of Python files with Ruff, from the API request to stored findings.
+- API to start, list, read and delete analyses. The web app does not use it yet.
 - Failed jobs no longer log the exception message, which could contain private code.
 
 **Verified**
 
-- Backend: 81 tests, Ruff and strict mypy pass. The migration runs both ways and matches the models.
+- Backend: 106 tests, Ruff and strict mypy pass. The migration runs both ways and matches the models.
 - Frontend: 8 tests, ESLint, Prettier and the production build pass.
 - A worker process was killed during a job; a second worker took the job over and finished it.
 - The API and worker start against the migrated development database.
+- The pipeline ran on 12 real public pull requests (django, ansible, home-assistant). They gave one
+  finding, and its quoted code matched the file on GitHub.
+- On 400 installed library files, the pipeline gave the same 119 findings as Ruff run directly on the
+  files, with exact quotes.
+
+**Not verified:** starting an analysis as a signed-in user on the real GitHub, which needs the GitHub
+App.
 
 ## 2026-12-29: M2
 
@@ -45,6 +54,7 @@ in a real browser.
 
 **Known gaps**
 
+- A finding about a hardcoded password quotes the password (see `ARCHITECTURE.md`).
 - No rate limiting on PRISM's own API yet (M5).
 - No CI yet (M6).
 

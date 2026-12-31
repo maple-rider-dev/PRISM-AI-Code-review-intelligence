@@ -4,11 +4,13 @@ import base64
 import hashlib
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Self
 from urllib.parse import urlencode
 
 import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
 
+from prism.core.config import Settings
 from prism.github.client import API_URL, github_unavailable
 
 logger = logging.getLogger(__name__)
@@ -41,6 +43,15 @@ class GitHubOAuth:
         self._client_id = client_id
         self._client_secret = client_secret
         self._redirect_uri = redirect_uri
+
+    @classmethod
+    def from_settings(cls, http: httpx.AsyncClient, settings: Settings) -> Self:
+        return cls(
+            http,
+            settings.github_client_id,
+            settings.github_client_secret,
+            redirect_uri=f"{settings.public_origin}/api/auth/github/callback",
+        )
 
     def authorize_url(self, state: str, code_verifier: str) -> str:
         digest = hashlib.sha256(code_verifier.encode()).digest()

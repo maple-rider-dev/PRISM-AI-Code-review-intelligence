@@ -64,6 +64,7 @@ ReviewStatus = Literal["approved", "changes_requested", "pending"]
 
 class PullRequest(PullRequestSummary):
     description: str | None = Field(None, validation_alias="body")
+    repository_id: int = Field(validation_alias=AliasPath("base", "repo", "id"))
     base_sha: str = Field(validation_alias=AliasPath("base", "sha"))
     merged: bool
     commits: int
@@ -99,6 +100,12 @@ class ChangedFile(GitHubData):
             except DiffParseError:
                 self.diff_status = "malformed"
         return self
+
+
+class FileContent(GitHubData):
+    size: int
+    encoding: str
+    content: str
 
 
 class ChangedFiles(GitHubData):

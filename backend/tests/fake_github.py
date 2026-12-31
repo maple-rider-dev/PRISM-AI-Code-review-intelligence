@@ -17,7 +17,7 @@ def pull(number: int = 7, **changes: Any) -> dict[str, Any]:
         "state": "open",
         "draft": False,
         "user": {"login": "author"},
-        "base": {"ref": "main", "sha": "b" * 40},
+        "base": {"ref": "main", "sha": "b" * 40, "repo": {"id": 9}},
         "head": {"ref": "fix", "sha": "a" * 40},
         "created_at": "2026-12-01T00:00:00Z",
         "updated_at": "2026-12-02T00:00:00Z",

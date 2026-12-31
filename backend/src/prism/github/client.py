@@ -1,8 +1,10 @@
 """Read-only access to the GitHub REST API on behalf of a user."""
 
+import base64
 import logging
 from http import HTTPStatus
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel
@@ -11,6 +13,7 @@ from prism.core.errors import AppError
 from prism.github.schemas import (
     ChangedFile,
     ChangedFiles,
+    FileContent,
     GitHubUser,
     Installation,
     Page,
@@ -26,6 +29,7 @@ logger = logging.getLogger(__name__)
 API_URL = "https://api.github.com"
 PER_PAGE = 30
 MAX_FILE_PAGES = 3  # of 100 files each
+MAX_FILE_BYTES = 500_000
 _RETRY_STATUSES = {502, 503, 504}
 
 
@@ -176,3 +180,19 @@ class GitHubClient:
             if not truncated:
                 break
         return ChangedFiles(files=files, truncated=truncated)
+
+    async def head_sha(self, owner: str, repo: str, number: int) -> str:
+        """The pull request's newest commit."""
+        response = await self._get(f"/repos/{owner}/{repo}/pulls/{number}")
+        return PullRequest.model_validate(response.json()).head_sha
+
+    async def file_content(self, owner: str, repo: str, path: str, commit: str) -> bytes | None:
+        """A file at a commit, or None if it is larger than PRISM reads."""
+        if any(part in ("", ".", "..") for part in path.split("/")):
+            raise ValueError("Not a valid path in a repository")
+        response = await self._get(f"/repos/{owner}/{repo}/contents/{quote(path)}", ref=commit)
+        file = FileContent.model_validate(response.json())
+        # GitHub leaves out the content of files over 1 MB and sets another encoding.
+        if file.size > MAX_FILE_BYTES or file.encoding != "base64":
+            return None
+        return base64.b64decode(file.content)

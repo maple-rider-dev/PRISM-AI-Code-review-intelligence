@@ -6,14 +6,22 @@ import logging
 import traceback
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from functools import partial
 from typing import Any
 
+from cryptography.fernet import Fernet
 from sqlalchemy.exc import SQLAlchemyError
 
+from prism.analysis import pipeline
+from prism.auth.service import AuthService
 from prism.core.config import get_settings
+from prism.core.errors import AppError
 from prism.core.logging import configure_logging
 from prism.db.session import SessionFactory, create_engine, create_session_factory
+from prism.github.client import create_http_client
+from prism.github.oauth import GitHubOAuth
 from prism.jobs import queue
+from prism.jobs.context import WorkerContext
 
 logger = logging.getLogger(__name__)
 
@@ -24,8 +32,14 @@ JobHandler = Callable[[dict[str, Any]], Awaitable[None]]
 # Several heartbeats fit in one lease, so a brief database outage does not lose the job.
 HEARTBEAT_SECONDS = queue.LEASE.total_seconds() / 4
 
-# Job kinds and the functions that run them. The analysis pipeline registers here in M3.
-HANDLERS: dict[str, JobHandler] = {}
+# Job kinds and the functions that run them.
+HANDLERS: dict[str, Callable[[WorkerContext, dict[str, Any]], Awaitable[None]]] = {
+    pipeline.JOB_KIND: pipeline.run,
+}
+
+
+def bind_handlers(context: WorkerContext) -> dict[str, JobHandler]:
+    return {kind: partial(handler, context) for kind, handler in HANDLERS.items()}
 
 
 class ClaimLostError(Exception):
@@ -96,6 +110,9 @@ async def run_once(
         except ClaimLostError:
             logger.warning("job stopped, claim lost", extra=context)
             return True
+        except AppError as exc:  # an expected failure, whose code can be shown to the user
+            error = exc.code
+            logger.warning("job failed", extra=context | {"error": error})
         except Exception as exc:
             # Keep only the type: messages may contain private repository content.
             error = type(exc).__name__
@@ -128,10 +145,16 @@ async def main() -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
     engine = create_engine(settings)
+    http = create_http_client()
+    sessions = create_session_factory(engine)
+    fernet = Fernet(settings.encryption_key.get_secret_value())
+    auth = AuthService(sessions, GitHubOAuth.from_settings(http, settings), fernet)
+    handlers = bind_handlers(WorkerContext(sessions, auth, http))
     logger.info("worker started", extra={"kinds": sorted(HANDLERS)})
     try:
-        await run_forever(create_session_factory(engine), HANDLERS, settings.worker_poll_seconds)
+        await run_forever(sessions, handlers, settings.worker_poll_seconds)
     finally:
+        await http.aclose()
         await engine.dispose()
         logger.info("worker stopped")
 

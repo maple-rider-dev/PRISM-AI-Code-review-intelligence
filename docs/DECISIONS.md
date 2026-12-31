@@ -14,3 +14,4 @@
 | 10 | Fetch repositories and pull requests live, without storing them | GitHub stays the authority on access, and no private data is kept before an analysis needs it. M3 adds the tables |
 | 11 | MIT licence | Chosen by the owner |
 | 12 | An analysis has no status of its own; it uses its job's | Two copies could disagree, for example after a worker dies |
+| 13 | Ruff gets code through stdin and ignores `noqa` | Nothing is written to disk, and the code under review cannot hide findings |

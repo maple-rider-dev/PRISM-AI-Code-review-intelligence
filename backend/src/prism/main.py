@@ -8,7 +8,8 @@ from cryptography.fernet import Fernet
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from prism.api import auth, github, health
+from prism.analysis.service import AnalysisService
+from prism.api import analyses, auth, github, health
 from prism.api.dependencies import verify_origin
 from prism.api.middleware import request_context
 from prism.auth.service import AuthService
@@ -50,13 +51,10 @@ def create_app(
     app.state.engine = engine
     app.state.http = http
     app.state.fernet = Fernet(settings.encryption_key.get_secret_value())
-    app.state.oauth = GitHubOAuth(
-        http,
-        settings.github_client_id,
-        settings.github_client_secret,
-        redirect_uri=f"{settings.public_origin}/api/auth/github/callback",
-    )
-    app.state.auth = AuthService(create_session_factory(engine), app.state.oauth, app.state.fernet)
+    app.state.oauth = GitHubOAuth.from_settings(http, settings)
+    sessions = create_session_factory(engine)
+    app.state.auth = AuthService(sessions, app.state.oauth, app.state.fernet)
+    app.state.analyses = AnalysisService(sessions)
 
     # Added first so that CORS wraps it and error responses keep their CORS headers.
     app.middleware("http")(request_context)
@@ -69,6 +67,6 @@ def create_app(
         expose_headers=["X-Request-ID"],
     )
     register_error_handlers(app)
-    for module in (health, auth, github):
+    for module in (health, auth, github, analyses):
         app.include_router(module.router, prefix="/api")
     return app
