@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from prism.db.base import Base, TimestampMixin
 
 MAX_EVIDENCE_LENGTH = 2000
+MAX_EVIDENCE_LINES = 10
 
 
 class FindingSource(StrEnum):

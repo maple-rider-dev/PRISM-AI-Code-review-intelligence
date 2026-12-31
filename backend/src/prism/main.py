@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from prism.analysis.service import AnalysisService
 from prism.api import analyses, auth, github, health
 from prism.api.dependencies import verify_origin
+from prism.api.limits import RateLimiter
 from prism.api.middleware import request_context
 from prism.auth.service import AuthService
 from prism.core.config import Environment, Settings, get_settings
@@ -56,7 +57,8 @@ def create_app(
     app.state.auth = AuthService(sessions, app.state.oauth, app.state.fernet)
     app.state.analyses = AnalysisService(sessions)
 
-    # Added first so that CORS wraps it and error responses keep their CORS headers.
+    # The last one added is outermost, so every error response gets an ID and CORS headers.
+    app.middleware("http")(RateLimiter())
     app.middleware("http")(request_context)
     app.add_middleware(
         CORSMiddleware,

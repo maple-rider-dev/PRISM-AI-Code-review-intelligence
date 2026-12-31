@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     github_client_id: str = ""
     github_client_secret: SecretStr = SecretStr("")
 
+    ai_provider: Literal["ollama", "none"] = "ollama"
+    ollama_url: HttpUrl = HttpUrl("http://127.0.0.1:11434")
+    ollama_model: str = Field(default="qwen3.5:4b", min_length=1, max_length=100)
+    ollama_think: bool = True
+
     @field_validator("encryption_key")
     @classmethod
     def _valid_key(cls, value: SecretStr) -> SecretStr:

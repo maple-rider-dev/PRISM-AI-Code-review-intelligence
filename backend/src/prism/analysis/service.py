@@ -1,9 +1,10 @@
 """Start, read and delete a user's analyses."""
 
 import uuid
+from datetime import timedelta
 from http import HTTPStatus
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from prism.analysis.models import Analysis, Finding
 from prism.analysis.pipeline import JOB_KIND
@@ -14,6 +15,7 @@ from prism.jobs import queue
 from prism.jobs.models import Job
 
 PER_PAGE = 30
+MAX_STARTS_PER_HOUR = 30
 
 
 def _not_found() -> AppError:
@@ -30,12 +32,28 @@ class AnalysisService:
         self, user_id: uuid.UUID, owner: str, repo: str, pull: PullRequest
     ) -> uuid.UUID:
         analysis_id = uuid.uuid4()
+        key = f"analysis:{user_id}:"
         async with self._sessions.begin() as session:
+            # Counts jobs, which stay when the user deletes an analysis.
+            recent = await session.scalar(
+                select(func.count())
+                .select_from(Job)
+                .where(
+                    Job.dedupe_key.startswith(key),
+                    Job.created_at > func.now() - timedelta(hours=1),
+                )
+            )
+            if (recent or 0) >= MAX_STARTS_PER_HOUR:
+                raise AppError(
+                    "You have started many analyses this hour. Try again later.",
+                    code="too_many_analyses",
+                    status=HTTPStatus.TOO_MANY_REQUESTS,
+                )
             job_id = await queue.enqueue(
                 session,
                 JOB_KIND,
                 {"analysis_id": str(analysis_id)},
-                dedupe_key=f"analysis:{user_id}:{pull.repository_id}:{pull.number}",
+                dedupe_key=f"{key}{pull.repository_id}:{pull.number}",
             )
             if job_id is None:
                 raise AppError(

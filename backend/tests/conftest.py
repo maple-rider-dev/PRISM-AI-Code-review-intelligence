@@ -15,6 +15,7 @@ from pydantic import SecretStr
 from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from prism.analysis import semgrep
 from prism.core.config import Environment, Settings, get_settings
 from prism.db.session import SessionFactory, create_engine, create_session_factory
 from prism.main import create_app
@@ -24,11 +25,11 @@ TEST_DATABASE = "prism_test"
 BACKEND = Path(__file__).resolve().parents[1]
 
 
-async def _recreate_database(admin_dsn: str) -> None:
+async def recreate_database(admin_dsn: str, name: str) -> None:
     connection = await asyncpg.connect(admin_dsn, timeout=5)
     try:
-        await connection.execute(f"DROP DATABASE IF EXISTS {TEST_DATABASE} WITH (FORCE)")
-        await connection.execute(f"CREATE DATABASE {TEST_DATABASE}")
+        await connection.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+        await connection.execute(f"CREATE DATABASE {name}")
     finally:
         await connection.close()
 
@@ -38,7 +39,7 @@ def settings() -> Settings:
     """Create the test database and migrate it, so the migrations are tested as well."""
     url = make_url(Settings().database_url.get_secret_value())
     admin = url.set(drivername="postgresql").render_as_string(hide_password=False)
-    asyncio.run(_recreate_database(admin))
+    asyncio.run(recreate_database(admin, TEST_DATABASE))
 
     test_url = url.set(database=TEST_DATABASE).render_as_string(hide_password=False)
     os.environ["PRISM_DATABASE_URL"] = test_url
@@ -82,3 +83,15 @@ async def client(
     ) as client:
         yield client
     await app.state.engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _semgrep(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Starting Semgrep takes seconds, so only tests marked `semgrep` run the real program."""
+    if request.node.get_closest_marker("semgrep"):
+        return
+
+    async def nothing_found(_: object) -> semgrep.Report:
+        return semgrep.Report()
+
+    monkeypatch.setattr(semgrep, "check", nothing_found)

@@ -28,6 +28,9 @@ async def request_context(
         logger.exception("unhandled error", extra=context)
         response = unexpected_error(request)
     response.headers["X-Request-ID"] = request.state.request_id
+    # Answers can contain private code, so browsers and proxies must not keep them.
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
     duration_ms = round((time.perf_counter() - started) * 1000, 1)
     logger.info(
         "request", extra={**context, "status": response.status_code, "duration_ms": duration_ms}

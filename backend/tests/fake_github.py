@@ -1,5 +1,6 @@
 """Stands in for github.com and api.github.com in tests."""
 
+import base64
 import json
 from typing import Any
 from urllib.parse import parse_qs
@@ -39,6 +40,12 @@ def file(name: str = "app.py", **changes: Any) -> dict[str, Any]:
         "patch": PATCH,
         **changes,
     }
+
+
+def content(code: str | bytes, **changes: Any) -> dict[str, Any]:
+    data = code.encode() if isinstance(code, str) else code
+    encoded = base64.encodebytes(data).decode()  # with line breaks, as GitHub sends it
+    return {"size": len(data), "encoding": "base64", "content": encoded, **changes}
 
 
 class FakeGitHub:

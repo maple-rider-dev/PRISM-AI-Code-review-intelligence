@@ -1,28 +1,24 @@
-import base64
-import os
+import asyncio
+import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
 from httpx import AsyncClient, MockTransport
 from sqlalchemy import text
 
-from prism.analysis import pipeline, ruff
+from prism.analysis import pipeline, ruff, semgrep, tools
 from prism.db.session import SessionFactory
 from prism.github.client import MAX_FILE_BYTES, GitHubClient, create_http_client
 from prism.jobs import worker
 from prism.jobs.context import WorkerContext
-from tests.fake_github import FakeGitHub, file, pull
+from tests.fake_github import FakeGitHub, content, file, pull
+from tests.fake_model import FakeModel, claim
 from tests.helpers import sign_in
 
 PULL = "/repos/acme/shop/pulls/7"
 START = "/api/repositories/acme/shop/pulls/7/analyses"
 HEAD = "a" * 40
-
-
-def content(code: str | bytes, **changes: Any) -> dict[str, Any]:
-    data = code.encode() if isinstance(code, str) else code
-    encoded = base64.encodebytes(data).decode()  # with line breaks, as GitHub sends it
-    return {"size": len(data), "encoding": "base64", "content": encoded, **changes}
 
 
 def added(code: str) -> str:
@@ -42,16 +38,21 @@ def serve(github: FakeGitHub, files: dict[str, str]) -> None:
         github.routes[f"/repos/acme/shop/contents/{name}"] = content(code)
 
 
-async def analyse(github: FakeGitHub) -> pipeline.Result:
+async def analyse(github: FakeGitHub, model: FakeModel | None = None) -> pipeline.Result:
     github.valid_tokens.add("t")
     async with create_http_client(MockTransport(github)) as http:
-        return await pipeline.analyse(GitHubClient(http, "t"), "acme", "shop", 7, HEAD)
+        result = pipeline.Result()
+        files = await pipeline.read_files(GitHubClient(http, "t"), "acme", "shop", 7, HEAD, result)
+        await pipeline.analyse(files, model or FakeModel(), result)
+        return result
 
 
-async def work(client: AsyncClient, sessions: SessionFactory) -> bool:
+async def work(
+    client: AsyncClient, sessions: SessionFactory, model: FakeModel | None = None
+) -> bool:
     """Run one queued job the way the worker does."""
     state = client._transport.app.state  # type: ignore[attr-defined]
-    context = WorkerContext(sessions, state.auth, state.http)
+    context = WorkerContext(sessions, state.auth, state.http, model or FakeModel())
     return await worker.run_once(sessions, worker.bind_handlers(context))
 
 
@@ -246,10 +247,22 @@ async def test_ruff_problems_do_not_stop_the_analysis(
     assert (await analyse(github)).skipped == [{"path": "app.py", "reason": "ruff_failed"}]
 
 
-def test_ruff_does_not_receive_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_tools_do_not_receive_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PRISM_ENCRYPTION_KEY", "secret")
-    assert set(ruff._environment()) <= {"SYSTEMROOT"}
-    assert "PRISM_ENCRYPTION_KEY" in os.environ
+    show = "import os; print(sorted(os.environ))"
+    status, output = await tools.run([sys.executable, "-c", show], timeout_seconds=20)
+    assert status == 0
+    assert b"PRISM" not in output
+
+
+async def test_tools_are_stopped_with_their_children(tmp_path: Path) -> None:
+    late = tmp_path / "late"
+    child = f"import time; time.sleep(2); open({str(late)!r}, 'w')"
+    parent = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"
+    with pytest.raises(tools.ToolError):
+        await tools.run([sys.executable, "-c", parent], timeout_seconds=1)
+    await asyncio.sleep(2)
+    assert not late.exists()
 
 
 @pytest.mark.parametrize("path", ["../secret", "a/../../b", "a//b", "./a"])
@@ -273,3 +286,99 @@ async def test_package_init_may_export_its_modules(github: FakeGitHub) -> None:
     serve(github, {"shop/__init__.py": code, "shop/api.py": code})
     result = await analyse(github)
     assert [(f.path, f.rule) for f in result.findings] == [("shop/api.py", "F822")]
+
+
+async def test_ruff_and_ai_findings_are_stored_together(
+    client: AsyncClient, github: FakeGitHub, sessions: SessionFactory
+) -> None:
+    await sign_in(client)
+    serve(github, {"app.py": "def f(orders):\n    eval(orders)\n    return orders[0]\n"})
+    model = FakeModel(
+        claim(3, "return orders[0]"),
+        claim(2, "eval(orders)", category="security"),  # Ruff reports this too
+        claim(3, "return orders[1]"),
+    )
+    url = f"/api/analyses/{(await client.post(START)).json()['id']}"
+    await work(client, sessions, model)
+    body = (await client.get(url)).json()
+    assert [(f["source"], f["reporter"], f["start_line"]) for f in body["findings"]] == [
+        ("static", "ruff", 2),
+        ("ai", "fake-model", 3),
+    ]
+    assert body["findings"][1]["evidence"] == "    return orders[0]"
+    assert body["skipped"] == []
+
+
+@pytest.mark.parametrize(
+    ("model", "path", "reason"),
+    [
+        (FakeModel(down=True), "", "ai_unavailable"),
+        (FakeModel(raw="nonsense"), "app.py", "ai_invalid_answer"),
+    ],
+)
+async def test_ruff_findings_survive_ai_problems(
+    github: FakeGitHub, model: FakeModel, path: str, reason: str
+) -> None:
+    serve(github, {"app.py": "eval(input())\n"})
+    result = await analyse(github, model)
+    assert [f.rule for f in result.findings] == ["S307"]
+    assert result.skipped == [{"path": path, "reason": reason}]
+
+
+async def test_ai_review_can_be_turned_off(github: FakeGitHub) -> None:
+    result = pipeline.Result()
+    await pipeline.analyse([], None, result)
+    assert result.skipped == [{"path": "", "reason": "ai_disabled"}]
+
+
+async def test_ai_requests_are_limited(github: FakeGitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pipeline, "MAX_AI_SECTIONS", 1)
+    serve(github, {"a.py": "x = 1\n", "b.py": "y = 1\n"})
+    model = FakeModel()
+    assert (await analyse(github, model)).skipped == [{"path": "b.py", "reason": "ai_limit"}]
+    assert len(model.prompts) == 1
+
+
+async def test_javascript_and_typescript_get_ai_review_but_not_ruff(github: FakeGitHub) -> None:
+    code = "export const total = items.reduce((a, b) => a + b)\n"
+    serve(github, {"a.ts": code, "b.TSX": code, "c.mjs": code, "d.d": code, "Makefile": code})
+    model = FakeModel(claim(1, code.rstrip("\n")))
+    result = await analyse(github, model)
+    assert [(f.path, f.source) for f in result.findings] == [
+        ("a.ts", "ai"),
+        ("b.TSX", "ai"),
+        ("c.mjs", "ai"),
+    ]
+    assert "TypeScript" in model.prompts[0][0]
+    assert "JavaScript" in model.prompts[2][0]
+    assert [s["path"] for s in result.skipped] == ["d.d", "Makefile"]
+
+
+@pytest.mark.semgrep
+async def test_semgrep_problems_do_not_stop_the_analysis(
+    github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve(github, {"app.py": "eval(input())\n"})
+    monkeypatch.setattr(semgrep, "_COMMAND", ("scan", "--no-such-option"))
+    result = await analyse(github)
+    assert [f.rule for f in result.findings] == ["S307"]
+    assert result.skipped == [{"path": "", "reason": "semgrep_failed"}]
+
+
+@pytest.mark.semgrep
+async def test_python_and_typescript_in_one_pull_request(
+    client: AsyncClient, github: FakeGitHub, sessions: SessionFactory
+) -> None:
+    await sign_in(client)
+    page = "function show(el: Element, name: string) {\n  el.innerHTML = `<b>${name}</b>`\n}\n"
+    serve(github, {"app.py": "x = 1\neval(input())\n", "web/page.ts": page})
+    url = f"/api/analyses/{(await client.post(START)).json()['id']}"
+    await work(client, sessions)
+    body = (await client.get(url)).json()
+    assert [(f["reporter"], f["path"], f["start_line"], f["rule"]) for f in body["findings"]] == [
+        ("ruff", "app.py", 2, "S307"),
+        ("semgrep", "web/page.ts", 2, "html-from-variable"),
+    ]
+    assert body["findings"][1]["evidence"] == "  el.innerHTML = `<b>${name}</b>`"
+    assert body["findings"][1]["severity"] == "high"
+    assert body["skipped"] == []

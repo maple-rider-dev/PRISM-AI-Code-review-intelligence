@@ -1,17 +1,19 @@
 import uuid
 from datetime import datetime
 from http import HTTPStatus
-from typing import Annotated, cast
+from typing import Annotated, Literal, cast
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict
 
-from prism.analysis.models import Analysis, Category, FindingSource, Severity
+from prism.analysis.models import Analysis, Category, Finding, FindingSource, Severity
 from prism.analysis.service import AnalysisService
 from prism.api.dependencies import CurrentUser, GitHub
 from prism.api.github import Number, Owner, PageNumber, Repo
-from prism.github.schemas import Page
+from prism.core.errors import AppError
+from prism.github.schemas import ChangedFiles, Page
 from prism.jobs.models import Job, JobStatus
+from prism.reports import markdown
 
 router = APIRouter(tags=["analyses"])
 
@@ -110,7 +112,51 @@ async def list_analyses(
 async def get_analysis(
     user: CurrentUser, analyses: Analyses, analysis_id: uuid.UUID
 ) -> AnalysisDetail:
+    return _detail(*await analyses.get(user.id, analysis_id))
+
+
+@router.get("/analyses/{analysis_id}/files")
+async def get_analysed_files(
+    user: CurrentUser, github: GitHub, analyses: Analyses, analysis_id: uuid.UUID
+) -> ChangedFiles:
+    """The diff between the analysed commits, read live from GitHub."""
+    analysis, _, _ = await analyses.get(user.id, analysis_id)
+    return await github.compared_files(
+        analysis.owner, analysis.repository, analysis.base_sha, analysis.head_sha
+    )
+
+
+@router.get("/analyses/{analysis_id}/export", response_class=Response)
+async def export_analysis(
+    user: CurrentUser,
+    analyses: Analyses,
+    analysis_id: uuid.UUID,
+    format: Literal["json", "markdown"] = "json",
+) -> Response:
+    """The finished analysis as a file."""
     analysis, job, findings = await analyses.get(user.id, analysis_id)
+    if job.status != JobStatus.SUCCEEDED:
+        raise AppError(
+            "Only a finished analysis can be exported.",
+            code="analysis_not_finished",
+            status=HTTPStatus.CONFLICT,
+        )
+    if format == "json":
+        content = _detail(analysis, job, findings).model_dump_json(indent=2)
+        media_type, ending = "application/json", "json"
+    else:
+        content = markdown.render(analysis, findings)
+        media_type, ending = "text/markdown", "md"
+    # The names are limited to letters, digits, "-", "_" and "." by the Repo pattern.
+    name = f"prism-{analysis.repository}-{analysis.pull_number}.{ending}"
+    return Response(
+        content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+def _detail(analysis: Analysis, job: Job, findings: list[Finding]) -> AnalysisDetail:
     return AnalysisDetail(
         **_summary(analysis, job).model_dump(),
         findings=[FindingOut.model_validate(finding) for finding in findings],

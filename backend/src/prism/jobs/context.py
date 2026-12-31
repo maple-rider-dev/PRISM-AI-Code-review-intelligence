@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 import httpx
 
+from prism.ai.provider import ReviewModel
 from prism.auth.service import AuthService
 from prism.db.session import SessionFactory
 
@@ -13,3 +14,4 @@ class WorkerContext:
     sessions: SessionFactory
     auth: AuthService
     http: httpx.AsyncClient
+    model: ReviewModel | None  # None when AI review is turned off

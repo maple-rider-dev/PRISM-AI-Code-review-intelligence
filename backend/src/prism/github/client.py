@@ -30,6 +30,7 @@ API_URL = "https://api.github.com"
 PER_PAGE = 30
 MAX_FILE_PAGES = 3  # of 100 files each
 MAX_FILE_BYTES = 500_000
+MAX_COMPARED_FILES = 300
 _RETRY_STATUSES = {502, 503, 504}
 
 
@@ -180,6 +181,13 @@ class GitHubClient:
             if not truncated:
                 break
         return ChangedFiles(files=files, truncated=truncated)
+
+    async def compared_files(self, owner: str, repo: str, base: str, head: str) -> ChangedFiles:
+        """What `head` changes since it branched off `base`, both given as commit IDs."""
+        response = await self._get(f"/repos/{owner}/{repo}/compare/{base}...{head}", per_page=1)
+        files = [ChangedFile.model_validate(item) for item in response.json().get("files", [])]
+        # GitHub lists at most this many files and does not say whether there are more.
+        return ChangedFiles(files=files, truncated=len(files) >= MAX_COMPARED_FILES)
 
     async def head_sha(self, owner: str, repo: str, number: int) -> str:
         """The pull request's newest commit."""

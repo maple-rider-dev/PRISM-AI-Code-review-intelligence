@@ -1,0 +1,248 @@
+# PRISM's own rules. Each one must be right almost every time: prefer missing a problem to a false
+# alarm. `severity` is required by Semgrep; PRISM uses the values under `metadata`.
+# tests/test_semgrep.py has code that each rule must and must not report.
+rules:
+  - id: html-from-variable
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      This inserts a changing value as HTML. If any part of it comes from a user, they can run
+      scripts in other people's browsers.
+    metadata:
+      title: A changing value is inserted as HTML
+      category: security
+      severity: high
+      suggestion: Use textContent, or build the elements with createElement.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: $EL.innerHTML = $VALUE
+              - pattern: $EL.innerHTML += $VALUE
+              - pattern: $EL.outerHTML = $VALUE
+          - pattern-not: $EL.innerHTML = "..."
+          - pattern-not: $EL.innerHTML += "..."
+          - pattern-not: $EL.outerHTML = "..."
+          - metavariable-pattern:
+              metavariable: $VALUE
+              patterns:
+                - pattern-either:
+                    - pattern: "`...${$X}...`"
+                    - pattern: $A + $B
+      - patterns:
+          - pattern-either:
+              - pattern: document.write($A + $B)
+              - pattern: "document.write(`...${$X}...`)"
+              - pattern: $EL.insertAdjacentHTML($WHERE, $A + $B)
+              - pattern: "$EL.insertAdjacentHTML($WHERE, `...${$X}...`)"
+
+  - id: code-from-variable
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      This runs a changing text as code. If any part of it comes from a user, they can run anything
+      the program can.
+    metadata:
+      title: A changing text is run as code
+      category: security
+      severity: high
+      suggestion: Parse the text, for example with JSON.parse, or look up allowed actions in a table.
+    patterns:
+      - pattern-either:
+          - pattern: eval($CODE)
+          - pattern: new Function(..., $CODE)
+      - pattern-not: eval("...")
+      - pattern-not: new Function(..., "...")
+
+  - id: shell-command-from-variable
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      This builds a shell command from changing text. Characters such as ; or $() in a value start
+      other commands.
+    metadata:
+      title: A shell command is built from changing text
+      category: security
+      severity: high
+      suggestion: Use execFile or spawn with a list of arguments and without a shell.
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              import { ..., $EXEC, ... } from "child_process"
+              ...
+          - pattern-inside: |
+              import { ..., $EXEC, ... } from "node:child_process"
+              ...
+          - pattern-inside: |
+              const { ..., $EXEC, ... } = require("child_process")
+              ...
+          - pattern-inside: |
+              const { ..., $EXEC, ... } = require("node:child_process")
+              ...
+      - pattern-either:
+          - pattern: "$EXEC(`...${$X}...`, ...)"
+          - pattern: $EXEC($A + $B, ...)
+      - metavariable-regex:
+          metavariable: $EXEC
+          regex: ^(exec|execSync)$
+
+  - id: sql-from-variable
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      This builds an SQL statement from changing text. A value with a quote in it can change what
+      the statement does.
+    metadata:
+      title: An SQL statement is built from changing text
+      category: security
+      severity: high
+      suggestion: Use placeholders and pass the values separately.
+    patterns:
+      - pattern-either:
+          - pattern: "$DB.$METHOD(`$SQL${$X}...`, ...)"
+          - pattern: $DB.$METHOD("$SQL" + $X, ...)
+          - pattern: $DB.$METHOD("$SQL" + $X + $Y, ...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(query|execute|raw|exec|run|all|get)$
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: (?is)^\s*(select\s.+\sfrom|insert\s+into|update\s.+\sset|delete\s+from)\s
+
+  - id: certificate-check-off
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      With this setting, the program accepts any certificate, so someone on the network can read and
+      change the traffic.
+    metadata:
+      title: The certificate check is turned off
+      category: security
+      severity: high
+      suggestion: Remove the setting. For a private certificate authority, set the ca option.
+    pattern-either:
+      - pattern: "({..., rejectUnauthorized: false, ...})"
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+
+  - id: async-for-each
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      forEach does not wait for async functions. The code after it runs before the work is done, and
+      an error in the function is not caught here.
+    metadata:
+      title: forEach does not wait for this async function
+      category: bug
+      severity: medium
+      suggestion: Use for...of with await, or await Promise.all(list.map(...)).
+    pattern-either:
+      - pattern: "$LIST.forEach(async (...) => { ... await $X; ... })"
+      - pattern: "$LIST.forEach(async function (...) { ... await $X; ... })"
+
+  - id: loop-past-the-end
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The last round of this loop reads one element after the end of the list, which is undefined.
+    metadata:
+      title: The loop goes one step past the end of the list
+      category: bug
+      severity: medium
+      suggestion: Use < instead of <= in the loop condition.
+    patterns:
+      - pattern: $LIST[$I]
+      - pattern-inside: "for (let $I = 0; $I <= $LIST.length; $I++) { ... }"
+      - pattern-not-inside: "if ($I < $LIST.length) { ... }"
+
+  - id: signature-compared-with-equals
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      This comparison stops at the first different character. By measuring the time, an attacker can
+      guess a valid signature step by step.
+    metadata:
+      title: A signature is compared in a way that leaks timing
+      category: security
+      severity: medium
+      suggestion: Compare with crypto.timingSafeEqual after checking that the lengths are equal.
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              const $MAC = $C.createHmac(...).update(...).digest(...)
+              ...
+          - pattern-inside: |
+              const $MAC = createHmac(...).update(...).digest(...)
+              ...
+      - pattern-either:
+          - pattern: $MAC === $OTHER
+          - pattern: $OTHER === $MAC
+          - pattern: $MAC !== $OTHER
+          - pattern: $OTHER !== $MAC
+
+  - id: python-signature-compared-with-equals
+    languages: [python]
+    severity: WARNING
+    message: >-
+      This comparison stops at the first different character. By measuring the time, an attacker can
+      guess a valid signature step by step.
+    metadata:
+      title: A signature is compared in a way that leaks timing
+      category: security
+      severity: medium
+      suggestion: Compare with hmac.compare_digest.
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              $MAC = hmac.new(...).hexdigest()
+              ...
+          - pattern-inside: |
+              $MAC = hmac.new(...).digest()
+              ...
+      - pattern-either:
+          - pattern: $MAC == $OTHER
+          - pattern: $MAC != $OTHER
+
+  - id: python-dict-changed-in-loop
+    languages: [python]
+    severity: WARNING
+    message: >-
+      This removes a key from the dictionary that the loop is reading. Python then stops with
+      "dictionary changed size during iteration".
+    metadata:
+      title: The loop changes the dictionary it is reading
+      category: bug
+      severity: medium
+      suggestion: Loop over list(...) of the items, or collect the keys first.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              for $K, $V in $D.items():
+                  ...
+                  del $D[$K]
+          - pattern: |
+              for $K, $V in $D.items():
+                  ...
+                  $D.pop($K, ...)
+          - pattern: |
+              for $K in $D:
+                  ...
+                  del $D[$K]
+      - pattern-not: |
+          for $K, $V in $D.items():
+              ...
+              break
+      - pattern-not: |
+          for $K in $D:
+              ...
+              break
+
+  - id: python-jwt-not-verified
+    languages: [python]
+    severity: ERROR
+    message: >-
+      This reads a token without checking its signature, so anyone can write their own token.
+    metadata:
+      title: The token's signature is not checked
+      category: security
+      severity: high
+      suggestion: Pass the key and the allowed algorithms, and remove verify_signature.
+    pattern: "jwt.decode(..., options={..., \"verify_signature\": False, ...}, ...)"

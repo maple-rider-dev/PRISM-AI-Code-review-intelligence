@@ -9,12 +9,15 @@ from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
 from typing import Any
 
+import httpx
 from cryptography.fernet import Fernet
 from sqlalchemy.exc import SQLAlchemyError
 
+from prism.ai.ollama import OllamaModel
+from prism.ai.provider import ReviewModel
 from prism.analysis import pipeline
 from prism.auth.service import AuthService
-from prism.core.config import get_settings
+from prism.core.config import Settings, get_settings
 from prism.core.errors import AppError
 from prism.core.logging import configure_logging
 from prism.db.session import SessionFactory, create_engine, create_session_factory
@@ -141,6 +144,14 @@ async def run_forever(
             await asyncio.sleep(poll_seconds)
 
 
+def create_model(http: httpx.AsyncClient, settings: Settings) -> ReviewModel | None:
+    if settings.ai_provider == "none":
+        return None
+    return OllamaModel(
+        http, str(settings.ollama_url), settings.ollama_model, think=settings.ollama_think
+    )
+
+
 async def main() -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -149,7 +160,7 @@ async def main() -> None:
     sessions = create_session_factory(engine)
     fernet = Fernet(settings.encryption_key.get_secret_value())
     auth = AuthService(sessions, GitHubOAuth.from_settings(http, settings), fernet)
-    handlers = bind_handlers(WorkerContext(sessions, auth, http))
+    handlers = bind_handlers(WorkerContext(sessions, auth, http, create_model(http, settings)))
     logger.info("worker started", extra={"kinds": sorted(HANDLERS)})
     try:
         await run_forever(sessions, handlers, settings.worker_poll_seconds)
