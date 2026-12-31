@@ -11,6 +11,11 @@ from pathlib import Path
 
 from prism.analysis.models import Category, Severity
 
+if sys.platform == "win32":
+    _NO_WINDOW = subprocess.CREATE_NO_WINDOW
+else:
+    _NO_WINDOW = 0
+
 
 class ToolError(Exception):
     """An analyser gave no usable result. Carries no output, which may quote the code."""
@@ -75,7 +80,7 @@ async def run(
         cwd=folder,
         env=base | dict(environment or {}),
         start_new_session=True,  # so that _stop can reach child processes on Linux
-        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        creationflags=_NO_WINDOW,
     )
     try:
         async with asyncio.timeout(timeout_seconds):

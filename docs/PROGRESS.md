@@ -28,6 +28,8 @@ after 8 hours, and delete the account. Then push, check that CI passes on GitHub
 - Model quality on a small test set: see `EVALUATION.md`.
 - Docker: all services start and are healthy, no container runs as root, and Ruff, Semgrep and the
   model work inside the worker container. Backup and restore work as documented.
+- A clean clone starts by following the README. The API and worker restart after a crash.
+- The backend checks also pass in a Linux container, as they will run in CI.
 - No known vulnerabilities in the dependencies (`npm audit`, `uv audit`). No secrets in the git
   history.
 
