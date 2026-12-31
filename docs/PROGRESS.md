@@ -22,9 +22,11 @@ after 8 hours, and delete the account. Then launch.
 
 **Verified**
 
-- Backend: 168 tests, Ruff and strict mypy pass. Frontend: 21 tests, ESLint, Prettier and the build
+- Backend: 171 tests, Ruff and strict mypy pass. Frontend: 21 tests, ESLint, Prettier and the build
   pass. Browser: 3 tests in Chrome pass, from sign-in to deletion and on a small screen.
 - The real model reviewed a simulated pull request in the browser, with correct lines.
+- Correct AI findings are no longer dropped when the model counts an empty line next to the code.
+  Before, this hid the division by zero in the demo in 4 of 6 runs.
 - Model quality on a small test set: see `EVALUATION.md`.
 - Docker: all services start and are healthy, no container runs as root, and Ruff, Semgrep and the
   model work inside the worker container. Backup and restore work as documented.

@@ -8,20 +8,21 @@ with `uv run python -m evals.run --show` in `backend`.
 
 | | Python | TypeScript |
 |---|---|---|
-| Bugs with a finding on the right lines | 11 of 14 | 6 of 8 |
-| Correct files left alone | 6 of 8 | 3 of 5 |
-| Findings on other lines | 2 | 4 |
-| Claims dropped by PRISM's checks | 3 | 1 |
+| Bugs with a finding on the right lines | 11 of 14 | 7 of 8 |
+| Correct files left alone | 7 of 8 | 2 of 5 |
+| Findings on other lines | 1 | 6 |
+| Claims dropped by PRISM's checks | 2 | 1 |
+| Unusable answers | 1 | 0 |
 
 ## How to read this
 
-- **It misses about one bug in four,** and it reports something in about one correct file in three.
+- **It misses about one bug in five,** and it reports something in about one correct file in three.
   That is why PRISM calls AI findings hypotheses.
 - **The numbers are a little too good.** A finding counts when it covers the right lines, even if it
   gives the wrong reason. In an earlier run, 3 of 18 such findings were only about missing input
   validation or error handling, or about another case than the real bug.
 - **Results change between runs,** because the markers around the code are random. With thinking
-  on, Python was between 11 and 12 of 14 in four runs, and TypeScript between 6 and 7 of 8 in three.
+  on, Python was between 11 and 12 of 14 in five runs, and TypeScript between 6 and 7 of 8 in four.
 - **The instructions were adjusted while looking at these results,** so expect a bit less on other
   code. Real pull requests are also longer and depend on code the model does not see.
 - The table shows the model alone. Ruff and Semgrep also find some of these bugs, always.

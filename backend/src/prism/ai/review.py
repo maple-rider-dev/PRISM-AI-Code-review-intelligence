@@ -192,11 +192,16 @@ def _checked(item: dict[str, Any], file: SourceFile, model_name: str) -> Finding
     start, end = claim.start_line, claim.end_line
     if not (1 <= start <= end <= len(file.lines) and end - start < MAX_EVIDENCE_LINES):
         return None
+    # Models often count an empty line next to the code, but leave it out of the quote.
+    while start < end and not file.lines[start - 1].strip():
+        start += 1
+    while start < end and not file.lines[end - 1].strip():
+        end -= 1
     if not file.touches_added(start, end):
         return None
     actual = file.lines[start - 1 : end]
     # Models often lose indentation, so only the text of each line has to be the same.
-    if [line.strip() for line in claim.code.strip("\n").split("\n")] != [
+    if [line.strip() for line in claim.code.strip().split("\n")] != [
         line.strip() for line in actual
     ]:
         return None

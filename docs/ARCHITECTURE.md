@@ -75,7 +75,7 @@ flowchart LR
 6. **The model** gets the added lines of Python, JavaScript and TypeScript files with 20 lines around
    them. It has no tools, and the code sits between random markers as data.
 7. The model's answer must follow a strict schema. Each claim must quote the code at the lines it
-   cites and touch an added line, or it is dropped. PRISM stores the file's own text as evidence,
+   cites and touch an added line, or it is dropped. Empty lines around the code are ignored. PRISM stores the file's own text as evidence,
    not the model's copy.
 8. An AI finding is also dropped if another finding of the same category covers the same lines.
 9. Everything not fully analysed is listed in `skipped` with a reason. If the model is off or fails,

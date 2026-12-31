@@ -62,6 +62,20 @@ async def test_claims_that_do_not_check_out_are_dropped(bad: dict[str, Any]) -> 
     assert (len(result.findings), result.dropped) == (1, 1)
 
 
+@pytest.mark.parametrize("quote", ["x = 1", "\nx = 1\n", "x = 1\n"])
+async def test_empty_lines_around_the_code_do_not_matter(quote: str) -> None:
+    file = source("a = 0\n\nx = 1\n\nb = 2")
+    result = await reviewed(FakeModel(claim(2, quote, end_line=4)), file)
+    [finding] = result.findings
+    assert (finding.start_line, finding.end_line, finding.evidence) == (3, 3, "x = 1")
+    # Only empty lines are forgiven, and only the code itself counts as touched.
+    result = await reviewed(FakeModel(claim(2, quote, end_line=5)), file)
+    assert (result.findings, result.dropped) == ([], 1)
+    file = source(file.code, added={4})
+    result = await reviewed(FakeModel(claim(2, quote, end_line=4)), file)
+    assert (result.findings, result.dropped) == ([], 1)
+
+
 async def test_claims_must_touch_an_added_line() -> None:
     result = await reviewed(FakeModel(claim(2, "first = orders[0]")), source(added={3}))
     assert (result.findings, result.dropped) == ([], 1)
